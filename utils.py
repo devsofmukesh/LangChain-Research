@@ -64,17 +64,18 @@ def format_box(text: str, width: int = 100) -> str:
 
 
 def format_time(start_time, end_time) -> str:
-    """Calculate and format elapsed time between start_time and end_time as HH:MM:SS."""
+    """Calculate and format elapsed time between start_time and end_time as HH:MM:SS.mmm."""
 
-    # Calculate total seconds between start and end times
-    total_seconds = int((end_time - start_time).total_seconds())
+    # Calculate total milliseconds between start and end times
+    total_ms = int((end_time - start_time).total_seconds() * 1000)
 
-    # Use divmod to calculate hours, minutes, and seconds
-    hh, remainder = divmod(total_seconds, 3600)
-    mm, ss = divmod(remainder, 60)
+    # Use divmod to calculate hours, minutes, seconds, and milliseconds
+    hh, remainder = divmod(total_ms, 3_600_000)
+    mm, remainder = divmod(remainder, 60_000)
+    ss, ms = divmod(remainder, 1000)
 
-    # Format the time as HH:MM:SS
-    time_taken = f"{hh:02}:{mm:02}:{ss:02}"
+    # Format the time as HH:MM:SS.mmm
+    time_taken = f"{hh:02}:{mm:02}:{ss:02}.{ms:03}"
 
     # Return the formatted time string
-    return f"{time_taken} (HH:MM:SS)"
+    return f"{time_taken} (HH:MM:SS.mmm)"

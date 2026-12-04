@@ -1,104 +1,87 @@
-# LangChain Agent with Ollama and MCP
+# Typesafe Classification with Ollama
 
-A small project for exploring LangChain agents powered by local Ollama models and MCP tools. The main example uses the `gemma4:e4b` model, starts an MCP math server over standard input/output (stdio), discovers its tools, and asks the agent to solve an arithmetic question.
+A small project for experimenting with structured, typed classification of free-text input using a local model served by [Ollama](https://ollama.com/). The example in `main.py` takes an incident report, asks three typed questions about it, and acts on the result.
 
-The math server provides two tools:
+## What the Example Does
 
-- `add` adds two integers.
-- `multiply` multiplies two integers.
+`main.py` sends this message to a `TypeSafeClassifier`:
 
-There is also a standalone weather MCP server example. It uses SSE transport and currently returns a placeholder response; the main agent does not connect to it.
+> The deploy failed twice and customers are seeing 500s. Can someone look now?
+
+and asks three questions about it:
+
+| Question   | Type     | Purpose                                                               |
+| ---------- | -------- | --------------------------------------------------------------------- |
+| `urgent`   | `Noul`   | Does this need attention right now?                                   |
+| `team`     | `Choice` | Which team should pick it up (`infra` or `billing`)?                  |
+| `severity` | `Score`  | How severe is the impact (cosmetic, degraded, full outage)?           |
+
+It then prints the latency, the answers, and a routing action: if the `urgent` value is above `0.8` it pages the on-call engineer, otherwise it opens a regular support ticket.
 
 ## Requirements and Setup
 
-- Python 3.14 (see `.python-version`; `uv` installs it automatically)
+- Python 3.14 (`requires-python = ">=3.14,<3.15"`; see `.python-version`; `uv` installs it automatically)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [Ollama](https://ollama.com/) with the `gemma4:e4b` model
+- [Ollama](https://ollama.com/) running locally on `http://localhost:11434` with the model referenced in `main.py` pulled
 
-From the repository root, install the project dependencies:
+Install the dependencies from the repository root:
 
 ```bash
 uv sync
 ```
 
-Download the model if needed:
+Environment variables are loaded from a `.env` file via `python-dotenv` (`load_dotenv()`). The `.env` file is local and should not be committed.
 
-```bash
-ollama pull gemma4:e4b
-```
+## Run
 
-Make sure the Ollama service is running before starting the agent.
-
-## Run the Agent
-
-From the repository root, run:
+Make sure the Ollama service is running, then:
 
 ```bash
 uv run main.py
 ```
 
-The script starts the math MCP server automatically, loads its tools into the LangChain agent, and prints the response to the sample question `What is 54 + 2 * 3?`.
+Example output is printed as bordered boxes:
 
-## Run the Weather Server Example
-
-The weather server is a separate MCP server that uses SSE transport. Start it with:
-
-```bash
-uv run python servers/weather-server.py
+```text
++------------------------------------------+
+| Latency: 00:00:01.234 (HH:MM:SS.mmm)     |
++------------------------------------------+
 ```
 
-Its `get_weather` tool currently returns the fixed placeholder text `Hot as hell`. The main agent does not start or connect to this server.
+followed by the `Urgent`, `Team` (with confidence), `Severity`, and `Action` boxes.
 
 ## Configuration
 
-The current model, math server path, and sample question are set in `main.py`:
+Everything is configured in `main.py`:
 
-- Change the model in `ChatOllama(model="gemma4:e4b")`.
-- Change the request passed to `agent.ainvoke(...)` to ask a different question.
-- Change `MATH_SERVER_PATH` (passed to `MCPAdapter`) to connect the main example to a different stdio MCP server script. `MCPAdapter` also accepts an `http(s)` URL string for a remote server.
+- **Model and endpoint**: change `base_url` and `model` in the `TypeSafeClassifier(...)` call. The API key is a placeholder (`"ollama"`) because Ollama does not require one.
+- **Input text**: edit the `"state"` string passed to `classifier.invoke(...)`.
+- **Questions**: add, remove, or edit entries under `"questions"`, and read the matching results from `response.nouls`, `response.choices`, or `response.scores`.
+- **Urgency threshold**: change the `0.8` comparison at the bottom of the script.
 
-## Development and Tests
+## Helpers (`utils.py`)
 
-Install the test and lint tools with:
-
-```bash
-uv sync --group test
-```
-
-Run the unit tests:
-
-```bash
-make test
-```
-
-The tests cover the formatting helpers and the math and weather server tools. They do not start the Ollama model. The Makefile also provides `make lint` and `make format`. Ruff ignores the `N999` (invalid module name) rule for `servers/*.py` because those filenames contain hyphens.
+- `format_box(text, width=100)`: wraps text and draws it in an ASCII border. It uses `wcwidth` so emojis and wide Unicode characters align correctly.
+- `format_time(start_time, end_time)`: formats the elapsed time between two `datetime` values as `HH:MM:SS.mmm`.
 
 ## Project Structure
 
 ```text
 .
-├── .gitignore                  # Ignores virtual environments, caches, and local files
-├── README.md                   # Setup, usage, development, and project overview
-├── Makefile                    # Test, lint, and formatting shortcuts
-├── main.py                     # LangChain agent and MCP client (MCPAdapter)
-├── pyproject.toml              # Project metadata, dependencies, and tool settings
-├── uv.lock                     # Locked dependency versions
-├── utils.py                    # Terminal formatting and elapsed-time helpers
-├── servers/                    # MCP server examples
-│   ├── __init__.py             # Marks servers as a Python package
-│   ├── math-server.py          # MCP math tools used by the main agent
-│   └── weather-server.py       # Standalone MCP weather example using SSE
-└── tests/                      # Automated unit tests
-    ├── test_math_server.py     # Tests addition and multiplication tools
-    ├── test_utils.py           # Tests box formatting and elapsed-time helpers
-    └── test_weather_server.py  # Tests the async weather tool response
+├── .env             # Local environment variables (not committed)
+├── .gitignore       # Ignores virtual environments, caches, and local files
+├── .python-version  # Python version used by uv
+├── README.md        # Setup, usage, and project overview
+├── main.py          # Typed classification example against a local Ollama model
+├── pyproject.toml   # Project metadata, dependencies, and tool settings
+├── utils.py         # Terminal box formatting and elapsed-time helpers
+└── uv.lock          # Locked dependency versions
 ```
 
-### Project Notes
+## Dependencies
 
-- `main.py` starts `servers/math-server.py` as a subprocess and loads its tools through `langchain.mcp.MCPAdapter`, which is built into `langchain` (installed with the `langchain[mcp]` extra).
-- Both servers use `MCPServer` from `mcp.server.mcpserver`. In `mcp` 2.x, `FastMCP` was renamed to `MCPServer`, so `mcp.server.fastmcp` no longer exists.
-- `langchain.mcp` is in beta and emits a `LangChainBetaWarning` on import; its API may change in future releases. The older `langchain-mcp-adapters` package is no longer used because it requires `mcp<2`.
-- Tool calling depends heavily on the model. In informal testing, `gemma4:e4b` made correct, sequential tool calls. `llama3.1:8b` and `qwen2.5-coder:14b` often sent invalid arguments or printed the tool call as plain text instead of running it. `qwen3.5:9b` works but is a thinking model whose final reply is occasionally empty; use `ChatOllama(model="qwen3.5:9b", reasoning=False)` with it.
-- `servers/weather-server.py` is independent of the main agent and returns a placeholder response.
-- `uv.lock` records the resolved dependencies used by `uv sync`; project metadata and dependency groups are declared in `pyproject.toml`.
+Declared in `pyproject.toml`: `langchain[mcp]`, `langchain-core`, `langchain-ollama`, `langchain-typesafe`, `langgraph`, `mcp[cli]`, `httpx`, `markdownify`, `pyyaml`, and `wcwidth`. Development and test groups add `isort`, `pytest` (with asyncio, cov, mock, socket, and timeout plugins), and `ruff`.
+
+## Notes
+
+- Classification quality and latency depend on the local model you choose.
