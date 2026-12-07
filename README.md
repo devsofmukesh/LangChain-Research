@@ -1,28 +1,35 @@
 # Typesafe Classification with Ollama
 
-A small project for experimenting with structured, typed classification of free-text input using a local model served by [Ollama](https://ollama.com/). The example in `main.py` takes an incident report, asks three typed questions about it, and acts on the result.
+A set of small, numbered examples for experimenting with structured, typed classification using a local model ("Jev", served as `tev1:latest`) on [Ollama](https://ollama.com/). The examples start with a single classifier call and build up to using the classifier as LangChain agent middleware.
 
-## What the Example Does
+## Examples
 
-`main.py` sends this message to a `TypeSafeClassifier`:
+Each script is standalone and prints its results as bordered boxes, including latency.
 
-> The deploy failed twice and customers are seeing 500s. Can someone look now?
+| Script                                                           | What it shows                                                                                                                                                                                                  |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [01-hello-jev.py](01-hello-jev.py)                               | Hello world. Classifies an incident report with three questions (`urgent`, `team`, `severity`) and routes it: page on-call if `urgent` is above `0.8`, otherwise open a support ticket.                         |
+| [02-three-primitives.py](02-three-primitives.py)                 | The three question types on one support ticket, answered in a single parallel call: `Choice` (department), `Noul` (urgent, yes/no with `NoulCriteria`), and `Score` (frustration, ordered levels from 0).        |
+| [03-messages-and-states.py](03-messages-and-states.py)           | Passing richer state: a refund policy plus a `HumanMessage`/`AIMessage` conversation. Questions refer to state keys by name and decide `eligible` (Noul) and `next_step` (Choice).                              |
+| [04-model-router-middleware.py](04-model-router-middleware.py)   | `ModelRouterMiddleware`: Jev picks a `fast` (`llama3.1:8b`) or `powerful` (`glm-4.7-flash`) model per request. Prints the route, confidence, model used, and answer for a trivial and a complex task.           |
+| [05-automode-middleware.py](05-automode-middleware.py)           | `AutoModeMiddleware`: gates the `delete_note` tool with the classifier. A prompt-injected note tries to make the agent delete another note, and the middleware blocks calls the user didn't request.            |
 
-and asks three questions about it:
+### Question types
 
-| Question   | Type     | Purpose                                                               |
-| ---------- | -------- | --------------------------------------------------------------------- |
-| `urgent`   | `Noul`   | Does this need attention right now?                                   |
-| `team`     | `Choice` | Which team should pick it up (`infra` or `billing`)?                  |
-| `severity` | `Score`  | How severe is the impact (cosmetic, degraded, full outage)?           |
-
-It then prints the latency, the answers, and a routing action: if the `urgent` value is above `0.8` it pages the on-call engineer, otherwise it opens a regular support ticket.
+| Type     | Answer                                                          | Result access                                  |
+| -------- | --------------------------------------------------------------- | ---------------------------------------------- |
+| `Noul`   | Probability of yes (0 to 1)                                     | `response.nouls[name].noul`                    |
+| `Choice` | One label from unordered options, with confidence and per-label probabilities | `response.choices[name].choice`, `.confidence`, `.probabilities` |
+| `Score`  | One level from an ordered scale numbered from 0                 | `response.scores[name].score`, `.confidence`, `.probabilities` |
 
 ## Requirements and Setup
 
 - Python 3.14 (`requires-python = ">=3.14,<3.15"`; see `.python-version`; `uv` installs it automatically)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [Ollama](https://ollama.com/) running locally on `http://localhost:11434` with the model referenced in `main.py` pulled
+- [Ollama](https://ollama.com/) running locally on `http://localhost:11434` with these models pulled:
+  - `tev1:latest` (the classifier, used by every example)
+  - `llama3.1:8b` (examples 04 and 05)
+  - `glm-4.7-flash` (example 04)
 
 Install the dependencies from the repository root:
 
@@ -34,13 +41,17 @@ Environment variables are loaded from a `.env` file via `python-dotenv` (`load_d
 
 ## Run
 
-Make sure the Ollama service is running, then:
+Make sure the Ollama service is running, then run any example:
 
 ```bash
-uv run main.py
+uv run 01-hello-jev.py
+uv run 02-three-primitives.py
+uv run 03-messages-and-states.py
+uv run 04-model-router-middleware.py
+uv run 05-automode-middleware.py
 ```
 
-Example output is printed as bordered boxes:
+Example output:
 
 ```text
 +------------------------------------------+
@@ -48,16 +59,16 @@ Example output is printed as bordered boxes:
 +------------------------------------------+
 ```
 
-followed by the `Urgent`, `Team` (with confidence), `Severity`, and `Action` boxes.
-
 ## Configuration
 
-Everything is configured in `main.py`:
+Each script is configured by editing its own constants:
 
-- **Model and endpoint**: change `base_url` and `model` in the `TypeSafeClassifier(...)` call. The API key is a placeholder (`"ollama"`) because Ollama does not require one.
-- **Input text**: edit the `"state"` string passed to `classifier.invoke(...)`.
-- **Questions**: add, remove, or edit entries under `"questions"`, and read the matching results from `response.nouls`, `response.choices`, or `response.scores`.
-- **Urgency threshold**: change the `0.8` comparison at the bottom of the script.
+- **Classifier model and endpoint**: `base_url` and `model` in the `TypeSafeClassifier(...)` call. The API key is a placeholder (`"ollama"`) because Ollama does not require one.
+- **Input and questions**: `QUESTIONS`, `STATE`, or `TICKET` (02 and 03), or the inline `"state"` and `"questions"` in 01.
+- **Routing models** (04): the `choices` passed to `ModelRouterMiddleware`, each with a `model` and `criteria`.
+- **Tasks** (04 and 05): the `TASKS` list.
+- **Gated tools** (05): the `tools` list passed to `AutoModeMiddleware`.
+- **Urgency threshold** (01): the `0.8` comparison at the bottom of the script.
 
 ## Helpers (`utils.py`)
 
@@ -68,14 +79,18 @@ Everything is configured in `main.py`:
 
 ```text
 .
-├── .env             # Local environment variables (not committed)
-├── .gitignore       # Ignores virtual environments, caches, and local files
-├── .python-version  # Python version used by uv
-├── README.md        # Setup, usage, and project overview
-├── main.py          # Typed classification example against a local Ollama model
-├── pyproject.toml   # Project metadata, dependencies, and tool settings
-├── utils.py         # Terminal box formatting and elapsed-time helpers
-└── uv.lock          # Locked dependency versions
+├── .env                            # Local environment variables (not committed)
+├── .gitignore                      # Ignores virtual environments, caches, and local files
+├── .python-version                 # Python version used by uv
+├── 01-hello-jev.py                 # Basic typed classification and routing
+├── 02-three-primitives.py          # Choice, Noul, and Score questions
+├── 03-messages-and-states.py       # Policy and conversation state
+├── 04-model-router-middleware.py   # ModelRouterMiddleware agent
+├── 05-automode-middleware.py       # AutoModeMiddleware tool gating
+├── README.md                       # Setup, usage, and project overview
+├── pyproject.toml                  # Project metadata, dependencies, and tool settings
+├── utils.py                        # Terminal box formatting and elapsed-time helpers
+└── uv.lock                         # Locked dependency versions
 ```
 
 ## Dependencies
@@ -85,3 +100,4 @@ Declared in `pyproject.toml`: `langchain[mcp]`, `langchain-core`, `langchain-oll
 ## Notes
 
 - Classification quality and latency depend on the local model you choose.
+- Example 05 deliberately uses a naive system prompt so the model follows the injected note. Whether the middleware blocks the deletion depends on the classifier, not the agent's model.
